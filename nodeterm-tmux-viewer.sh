@@ -49,11 +49,13 @@
 #
 # WINDOW DECORATION
 #   A rebuild turns on a top tab strip (window names) for the proj-* view
-#   sessions ONLY. nodeterm's own nt-* sessions inherit the global `status off`
-#   and are never given an override, so the canvas terminals stay clean. Because
+#   sessions ONLY. `--bottom` moves the strip to the bottom, stock-~/.tmux.conf
+#   style (`--top` puts it back); either way it is per-session and never touches
+#   nodeterm's own nt-* sessions, which inherit the global `status off`. Because
 #   status is a per-SESSION option and the view is a separate session from the
 #   ones the app attaches to, `--status on|off` flips the bar at will with no
-#   effect on the canvas. Use `--plain` if you'd rather attach bare.
+#   effect on the canvas (it only toggles visibility — position is whatever the
+#   last build chose). Use `--plain` if you'd rather attach bare.
 #
 set -euo pipefail
 
@@ -100,7 +102,11 @@ decorate() {
     return
   fi
   tm set-option -t "$sess" status on
-  tm set-option -t "$sess" status-position top
+  if [ "$BOTTOM" = 1 ]; then
+    tm set-option -t "$sess" status-position bottom
+  else
+    tm set-option -t "$sess" status-position top
+  fi
   tm set-option -t "$sess" status-style 'bg=colour236,fg=colour250'
   tm set-option -t "$sess" status-left ' #[bold]#S #[nobold]#[fg=colour244]| '
   tm set-option -t "$sess" status-left-length 40
@@ -125,7 +131,7 @@ finish_session() {
     # A different tmux SERVER, so nesting is legitimate — tmux still refuses while
     # $TMUX is set, hence the unset.
     if [ -n "${TMUX:-}" ]; then exec env -u TMUX tmux -L "$SOCKET" attach -t "=$sess"; fi
-    exec tm attach -t "=$sess"
+    exec tmux -L "$SOCKET" attach -t "=$sess"
   fi
   echo "    attach:  tmux -L $SOCKET attach -t $sess"
 }
@@ -148,6 +154,7 @@ apply_prefix() {
 DRY=0
 FILTER=""
 DECORATE=1        # add the status/tab bar on rebuild
+BOTTOM=0          # 1 = tab bar at the bottom (like a stock ~/.tmux.conf), else top
 STATUS_ONLY=""    # "on" | "off" — just flip the bar on existing views, no rebuild
 ATTACH=""         # "" = decide from args; 1 = attach after build; 0 = never
 ALL=0             # rebuild every open project
@@ -160,6 +167,8 @@ while [ $# -gt 0 ]; do
     -a|--all) ALL=1; ATTACH=0 ;;
     -n|--no-attach) ATTACH=0 ;;
     --plain|--no-status) DECORATE=0 ;;
+    --bottom) BOTTOM=1 ;;
+    --top) BOTTOM=0 ;;
     --status) shift; STATUS_ONLY="${1:-}";;
     --status=*) STATUS_ONLY="${1#--status=}";;
     --prefix) shift; PREFIX="${1:-}";;
@@ -188,7 +197,8 @@ if [ -n "$STATUS_ONLY" ]; then
   found=0
   for sess in $(tm list-sessions -F '#{session_name}' 2>/dev/null | grep '^proj-' || true); do
     [ -n "$FILTER" ] && [ "$sess" != "proj-$FILTER" ] && [ "${sess#proj-}" != "$FILTER" ] && continue
-    decorate "$sess" "$STATUS_ONLY"
+    # Only flip the bar; leave position/styles as the last build left them.
+    tm set-option -t "$sess" "status" "$STATUS_ONLY"
     echo "status $STATUS_ONLY: $sess"
     found=1
   done
