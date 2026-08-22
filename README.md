@@ -1,44 +1,84 @@
-# Nodeterm tmux viewer
+# nodeterm-tmux-viewer
 
-Works with the unadulterated tmux config for [nodeterm](https://github.com/eneskirca/nodeterm) canvases, allowing easier interaction from the terminal.
+Attach to a [nodeterm](https://github.com/coljac/nodeterm) project's terminals from an SSH
+shell, with named windows instead of a wall of `nt-term-<hash>` sessions.
 
 ```
-nodeterm-tmux-view — build friendly per-project tmux sessions over nodeterm's
-per-node `nt-<id>` sessions, so you can attach from an SSH shell with named
-windows instead of a wall of `nt-term-<hash>` sessions.
+$ nodeterm-tmux-viewer
+PROJECT                   NODES   LIVE  VIEW
+bhante_online                 3      3  -
+polimap                       3      3  proj-polimap (attached)
 
-HOW IT WORKS
-  nodeterm runs one tmux session per canvas node on socket `-L node-terminal`,
-  named `nt-<nodeId>`. This script reads nodeterm's workspace/project JSON and,
-  for each OPEN project, ensures a session `proj-<slug>` exists on the SAME
-  socket, then `link-window`s each of the project's nodes into it under a human
-  name (node title -> agentId -> kind). link-window SHARES the same live pty,
-  so typing in the SSH view and typing on the canvas are the same terminal.
+attach:  nodeterm-tmux-viewer <project>
 
-SAFETY
-  - Only ever creates/kills sessions matching `proj-*`. It never kills `nt-*`
-    sessions (verified: killing a proj-* view leaves nt-* pids alive).
-  - Prunes gone nodes with `unlink-window` (drops the view copy only), never
-    `kill-window` (which would kill the shared pty).
-  - rename-window only changes the window *name*; nodeterm keys on the session
-    name, which is left untouched. (A manual rename also pins the name so the
-    running command's auto-rename won't clobber it.)
-  - Re-runnable / reconciling. Works on macOS bash 3.2 (no assoc arrays).
-
-USAGE
-  nodeterm-tmux-view              # rebuild views for all open projects
-  nodeterm-tmux-view -l           # show what it would do, change nothing
-  nodeterm-tmux-view NAME         # only the project whose name/slug matches NAME
-  nodeterm-tmux-view --plain      # rebuild WITHOUT the status/tab bar
-  nodeterm-tmux-view --status on  # just toggle the tab bar on existing views
-  nodeterm-tmux-view --status off # ...and off again (canvas never sees it)
-  then:  tmux -L node-terminal attach -t proj-<slug>
-
-WINDOW DECORATION
-  A rebuild turns on a top tab strip (window names) for the proj-* view
-  sessions ONLY. nodeterm's own nt-* sessions inherit the global `status off`
-  and are never given an override, so the canvas terminals stay clean. Because
-  status is a per-SESSION option and the view is a separate session from the
-  ones the app attaches to, `--status on|off` flips the bar at will with no
-  effect on the canvas. Use `--plain` if you'd rather attach bare.
+$ nodeterm-tmux-viewer polimap     # builds the view, then attaches
 ```
+
+## How it works
+
+nodeterm runs one tmux session per canvas node on socket `-L node-terminal`, named
+`nt-<nodeId>`. This reads nodeterm's `workspace.json` (plus each project's
+`.nodeterm/project.json`) and, for the project you name, ensures a session
+`proj-<slug>` exists **on the same socket**, then `link-window`s each of that project's
+nodes into it under a human name (node title → agentId → the running command).
+
+`link-window` *shares* the pty — typing in the SSH view and typing on the canvas are the
+same terminal.
+
+## Install
+
+```sh
+just install     # symlinks into ~/.local/bin
+```
+
+## Usage
+
+| Command | What it does |
+| --- | --- |
+| `nodeterm-tmux-viewer` | List the open projects. Changes nothing. |
+| `nodeterm-tmux-viewer NAME` | Build/refresh `NAME`'s view, then attach. |
+| `nodeterm-tmux-viewer -n NAME` | Build/refresh, print the attach line, don't attach. |
+| `nodeterm-tmux-viewer -a` | Build/refresh every open project. |
+| `nodeterm-tmux-viewer --dry-run NAME` | Show what it would link. |
+| `nodeterm-tmux-viewer --plain NAME` | Build without the status/tab bar. |
+| `nodeterm-tmux-viewer --bottom NAME` | Build with the tab bar at the bottom (stock look). |
+| `nodeterm-tmux-viewer --status on\|off` | Toggle the tab bar on existing views. |
+
+`NAME` matches the project name or its slug exactly, else a unique case-insensitive
+substring — `poli` finds `polimap`.
+
+## Your prefix key
+
+nodeterm starts its tmux server with `-f <userData>/tmux.conf`, so **your `~/.tmux.conf`
+is never read on that socket** and the prefix there is stock `C-b`.
+
+`prefix`/`prefix2` are per-**session** options, though, so this sets them on the `proj-*`
+view sessions only — the same trick it already uses for the status bar. The canvas keeps
+`C-b`; your SSH attach gets your key. Resolution order:
+
+1. `--prefix KEY[,KEY2]` — `default` leaves `C-b` alone, `none` unsets the override
+2. `$NODETERM_TMUX_PREFIX`
+3. auto-detected from the last `set -g prefix <key>` in `$TMUX_CONF`, `~/.tmux.conf`,
+   or `~/.config/tmux/tmux.conf`
+4. tmux's `C-b`
+
+The one server-wide thing it adds is `bind -T prefix <key> send-prefix`, so you can type a
+literal `<key>` by pressing it twice. That's additive (it binds a key nothing else uses)
+and harmless to the `nt-*` sessions, which stay on `C-b`.
+
+## Safety
+
+- Only ever creates or kills sessions matching `proj-*`. It never kills an `nt-*` session.
+- Prunes gone nodes with `unlink-window` (drops the view's copy), never `kill-window`
+  (which would kill the shared pty).
+- `rename-window` changes the window *name* only; nodeterm keys on the *session* name,
+  which is left untouched.
+- Re-runnable and reconciling. Works on macOS bash 3.2 (no associative arrays).
+
+## Environment
+
+| Variable | Purpose |
+| --- | --- |
+| `NODETERM_SUPPORT_DIR` | nodeterm's userData dir. Auto-detected: `~/.config/node-terminal` (Linux), `~/Library/Application Support/node-terminal` (macOS). |
+| `NODETERM_TMUX_SOCKET` | tmux socket name. Defaults to `node-terminal`. |
+| `NODETERM_TMUX_PREFIX` | Prefix key for the view sessions. |
