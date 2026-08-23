@@ -21,6 +21,9 @@ nodeterm runs one tmux session per canvas node on socket `-L node-terminal`, nam
 `.nodeterm/project.json`) and, for the project you name, ensures a session
 `proj-<slug>` exists **on the same socket**, then `link-window`s each of that project's
 nodes into it under a human name (node title → agentId → the running command).
+Window names come from the canvas node title, falling back to the agent running
+in the node (`claude`, `codex`, … via `$NODETERM_AGENT_ID`; duplicates become
+`claude-2`, `claude-3`, …).
 
 `link-window` *shares* the pty — typing in the SSH view and typing on the canvas are the
 same terminal.
@@ -41,7 +44,8 @@ just install     # symlinks into ~/.local/bin
 | `nodeterm-tmux-viewer -a` | Build/refresh every open project. |
 | `nodeterm-tmux-viewer --dry-run NAME` | Show what it would link. |
 | `nodeterm-tmux-viewer --plain NAME` | Build without the status/tab bar. |
-| `nodeterm-tmux-viewer --bottom NAME` | Build with the tab bar at the bottom (stock look). |
+| `nodeterm-tmux-viewer --bottom NAME` | Stock-look bar: bottom, centred windows, hostname left, date right, per-project colour. |
+| `nodeterm-tmux-viewer --keys` | Bind S-Left/S-Right to prev/next window (server-wide). |
 | `nodeterm-tmux-viewer --status on\|off` | Toggle the tab bar on existing views. |
 
 `NAME` matches the project name or its slug exactly, else a unique case-insensitive

@@ -29,6 +29,9 @@
 #   nodeterm-tmux-viewer -a            # build/refresh every open project, don't attach
 #   nodeterm-tmux-viewer --dry-run NAME  # show what it would link, change nothing
 #   nodeterm-tmux-viewer --plain NAME  # build WITHOUT the status/tab bar
+#   nodeterm-tmux-viewer --bottom NAME # stock-look bar: bottom, centred windows,
+#                                      #   hostname left, date right, session colour
+#   nodeterm-tmux-viewer --keys        # S-Left/S-Right switch windows (server-wide)
 #   nodeterm-tmux-viewer --status on   # just toggle the tab bar on existing views
 #   nodeterm-tmux-viewer --status off  # ...and off again (canvas never sees it)
 #
@@ -48,14 +51,22 @@
 #   nothing else uses) and harmless to the nt-* sessions, which stay on C-b.
 #
 # WINDOW DECORATION
-#   A rebuild turns on a top tab strip (window names) for the proj-* view
-#   sessions ONLY. `--bottom` moves the strip to the bottom, stock-~/.tmux.conf
-#   style (`--top` puts it back); either way it is per-session and never touches
-#   nodeterm's own nt-* sessions, which inherit the global `status off`. Because
-#   status is a per-SESSION option and the view is a separate session from the
-#   ones the app attaches to, `--status on|off` flips the bar at will with no
-#   effect on the canvas (it only toggles visibility — position is whatever the
-#   last build chose). Use `--plain` if you'd rather attach bare.
+#   A rebuild turns on a tab strip (window names) for the proj-* view sessions
+#   ONLY: `--top` (default) is a compact strip above the terminal; `--bottom` is
+#   a stock-look bar below it — centre-justified windows, hostname on the left,
+#   date/time on the right, background coloured per project (polimap green,
+#   work red, else blue) like a `set-hook` in ~/.tmux.conf, but set statically
+#   per session. Window names come from the canvas node title, falling back to
+#   the agent running in the node (claude/codex/... from $NODETERM_AGENT_ID,
+#   deduped as claude, claude-2, ...). nodeterm's own nt-* sessions inherit the
+#   global `status off` and are never given an override, so canvas terminals
+#   stay clean. Because status is a per-SESSION option and the view is a
+#   separate session from the ones the app attaches to, `--status on|off` flips
+#   the bar at will with no effect on the canvas (it only toggles visibility —
+#   position/style is whatever the last build chose). Use `--plain` to attach
+#   bare. `--keys` adds S-Left/S-Right window switching; key tables are
+#   server-wide, but prev/next are no-ops on the single-window canvas sessions.
+#
 #
 set -euo pipefail
 
@@ -95,6 +106,13 @@ detect_prefix() {
 # Apply (on) or remove (off) the tab-bar decoration on ONE view session.
 # Every option is set on the view session only; the nt-* sessions are never
 # touched, so they keep inheriting the global `status off`.
+#
+# Two looks:
+#   --top   (default) compact tab strip at the top of the terminal
+#   --bottom          a stock ~/.tmux.conf-style bar: bottom, centre-justified
+#                     windows, hostname left, date/time right — with the same
+#                     session-colour trick as the user's set-hook (per-session,
+#                     so no hook needed: polimap green, work red, else blue).
 decorate() {
   local sess="$1" mode="$2"
   if [ "$mode" = off ]; then
@@ -103,16 +121,39 @@ decorate() {
   fi
   tm set-option -t "$sess" status on
   if [ "$BOTTOM" = 1 ]; then
+    local bg=colour25
+    case "$sess" in
+      *polimap*) bg=colour28 ;;
+      *work*)    bg=colour88 ;;
+    esac
     tm set-option -t "$sess" status-position bottom
+    tm set-option -t "$sess" status-justify centre
+    tm set-option -t "$sess" base-index 1        # both session options, like the
+    tm set-option -t "$sess" pane-base-index 1   # user's ~/.tmux.conf
+    tm set-option -t "$sess" status-bg "$bg"
+    tm set-option -t "$sess" status-fg white
+    tm set-option -t "$sess" status-left ' #[bg=colour17] #h #[default]#[fg=colour230,bold] #S '
+    tm set-option -t "$sess" status-left-length 40
+    tm set-option -t "$sess" status-right '#[fg=green][#[fg=blue]%d %h #[fg=white]%H:%M#[default]]'
+    tm set-option -t "$sess" window-status-format '#[fg=cyan,dim]#I#[fg=blue]:#[default]#W#[fg=grey,dim]#F'
+    tm set-option -t "$sess" window-status-current-format '#[bg=blue,fg=cyan,bold]#I#[bg=blue,fg=cyan]:#[fg=colour230]#W#[fg=dim]#F'
   else
     tm set-option -t "$sess" status-position top
+    tm set-option -t "$sess" status-style 'bg=colour236,fg=colour250'
+    tm set-option -t "$sess" status-left ' #[bold]#S #[nobold]#[fg=colour244]| '
+    tm set-option -t "$sess" status-left-length 40
+    tm set-option -t "$sess" window-status-format ' #I:#W '
+    tm set-option -t "$sess" window-status-current-format '#[bg=colour24,fg=colour255,bold] #I:#W #[default]'
+    tm set-option -t "$sess" status-right '#[fg=colour244]%H:%M '
   fi
-  tm set-option -t "$sess" status-style 'bg=colour236,fg=colour250'
-  tm set-option -t "$sess" status-left ' #[bold]#S #[nobold]#[fg=colour244]| '
-  tm set-option -t "$sess" status-left-length 40
-  tm set-option -t "$sess" window-status-format ' #I:#W '
-  tm set-option -t "$sess" window-status-current-format '#[bg=colour24,fg=colour255,bold] #I:#W #[default]'
-  tm set-option -t "$sess" status-right '#[fg=colour244]%H:%M '
+}
+
+# Home-style navigation keys. Key TABLES are server-wide in tmux (unlike
+# prefix/status), so this is the one truly global touch — but prev/next cycle
+# the CURRENT session's windows and every nt-* canvas session has exactly one
+# window, so on the canvas these binds are no-ops.
+apply_keys() {
+  tm bind-key -n S-Left previous-window \; bind-key -n S-Right next-window
 }
 
 # Decorate, set the prefix, then either attach or print the attach line. Shared by
@@ -159,6 +200,7 @@ STATUS_ONLY=""    # "on" | "off" — just flip the bar on existing views, no reb
 ATTACH=""         # "" = decide from args; 1 = attach after build; 0 = never
 ALL=0             # rebuild every open project
 LIST=0            # force the listing
+KEYS=0            # install the S-Left/S-Right window navigation binds
 PREFIX="${NODETERM_TMUX_PREFIX:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -169,6 +211,7 @@ while [ $# -gt 0 ]; do
     --plain|--no-status) DECORATE=0 ;;
     --bottom) BOTTOM=1 ;;
     --top) BOTTOM=0 ;;
+    --keys) KEYS=1 ;;
     --status) shift; STATUS_ONLY="${1:-}";;
     --status=*) STATUS_ONLY="${1#--status=}";;
     --prefix) shift; PREFIX="${1:-}";;
@@ -304,6 +347,7 @@ else
   ATTACH=0
 fi
 [ "$DRY" = 1 ] && ATTACH=0
+[ "$KEYS" = 1 ] && apply_keys
 RC=0
 
 for s in $SLUGS; do
@@ -313,6 +357,7 @@ for s in $SLUGS; do
 
   created=0
   want_ids=""   # space-separated node ids we linked/kept
+  seen_names="" # window names used this build, so agent fallbacks stay unique
   while IFS=$'\t' read -r nid wname; do
     [ -z "$nid" ] && continue
     if ! is_live "$nid"; then
@@ -320,6 +365,22 @@ for s in $SLUGS; do
       continue
     fi
     want_ids="$want_ids $nid"
+    # No canvas title: fall back to the agent running in the node (nodeterm
+    # exports NODETERM_AGENT_ID into each nt-* session's environment), then
+    # dedupe — two claude nodes become "claude", "claude-2", ...
+    if [ -z "$wname" ]; then
+      wname="$(tm show-environment -t "nt-$nid" NODETERM_AGENT_ID 2>/dev/null | cut -d= -f2- || true)"
+      if [ -n "$wname" ]; then
+        case " $seen_names " in
+          *" $wname "*)
+            i=2
+            while case " $seen_names " in *" $wname-$i "*) true ;; *) false ;; esac; do i=$((i + 1)); done
+            wname="$wname-$i"
+            ;;
+        esac
+        seen_names="$seen_names $wname"
+      fi
+    fi
     if [ "$DRY" = 1 ]; then echo "    link nt-$nid  as  '$wname'"; continue; fi
 
     if ! tm has-session -t "=$sess" 2>/dev/null; then
